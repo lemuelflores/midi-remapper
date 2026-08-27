@@ -355,7 +355,10 @@ const SHORT_NAMES: Record<string, string> = {
 }
 
 const filename = ref('')
-const midi = ref<null | Midi>(null)
+// Midi maintains private WeakMap links between its nested objects. Keep the
+// instance out of Vue's deep reactivity so those links remain valid when it is
+// cloned for download.
+const midi = shallowRef<null | Midi>(null)
 const loadError = ref('')
 const dragging = ref(false)
 const selectedChannel = ref(-1)
