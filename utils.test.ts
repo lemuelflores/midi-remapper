@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { resolveMapping, transformMapping, type Mapping } from './utils'
+import { getLibraryName, resolveMapping, transformMapping, type Mapping } from './utils'
 import {
   ACOUSTIC_BASS_DRUM,
   CRASH_1,
@@ -833,4 +833,13 @@ test('handles all 128 distinct pitches across channels and independent file repl
   expect(replacement.noteCount).toBe(3)
   expect(replacement.channels).toEqual([1, 9])
   expect(Buffer.from(replacement.remap({})).toString('hex')).toBe(band)
+})
+
+test.each([
+  { id: 'gm', expected: 'General MIDI' },
+  { id: 'mm-ggd', expected: 'GGD Modern & Massive' },
+  { id: 'okw-ar-ggd', expected: 'GGD One Kit Wonder: Aggressive Rock' },
+  { id: 'unrecognized', expected: 'Unknown' },
+])('resolves library display name for $id', ({ id, expected }) => {
+  expect(getLibraryName(id)).toBe(expected)
 })
