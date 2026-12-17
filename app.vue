@@ -570,7 +570,7 @@ function download() {
     return
   }
 
-  const newMidi = remapMIDI(midi.value, mapping.value)
+  const newMidi = remapMIDI(midi.value, mapping.value, selectedChannel.value)
 
   const blob = new Blob([newMidi.toArray()], {
     type: 'audio/midi',

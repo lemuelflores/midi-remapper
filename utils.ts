@@ -78,10 +78,14 @@ export function transformMapping(
   );
 }
 
-export function remapMIDI(midi: Midi, mapping: Mapping): Midi {
+export function remapMIDI(midi: Midi, mapping: Mapping, channel = -1): Midi {
   const newMidi = midi.clone();
 
   newMidi.tracks.forEach((track) => {
+    if (channel !== -1 && track.channel !== channel) {
+      return;
+    }
+
     track.notes.forEach((note) => {
       note.midi = mapping[note.midi] ?? note.midi;
     })
