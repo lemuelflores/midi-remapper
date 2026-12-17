@@ -140,6 +140,38 @@ test.each([
   expect(Buffer.from(midi.remap(mapping, 2)).toString('hex')).toBe(original)
 })
 
+test('preserves target pitch zero instead of treating it as absent', () => {
+  const output = transformMapping({ 38: 38 }, { 38: 'snare_hit' }, { 0: 'snare_hit' })
+
+  expect(output[38]).toBe(0)
+})
+
+test.each<{
+  name: string
+  source: Instruments
+  target: Instruments
+  pitch: number
+  expected: number
+  matched: boolean
+}>([
+  { name: 'same-kit MM 43 duplicate instrument', source: MM_GGD, target: MM_GGD, pitch: 43, expected: 43, matched: true },
+  { name: 'same-kit MM 45 duplicate instrument', source: MM_GGD, target: MM_GGD, pitch: 45, expected: 45, matched: true },
+  { name: 'cross-kit GM 38 snare match', source: GENERAL_MIDI, target: MM_GGD, pitch: 38, expected: 37, matched: true },
+  { name: 'cross-kit GM 41 floor tom duplicate target', source: GENERAL_MIDI, target: MM_GGD, pitch: 41, expected: 45, matched: true },
+  { name: 'cross-kit GM 49 equivalent crash match', source: GENERAL_MIDI, target: MM_GGD, pitch: 49, expected: 58, matched: true },
+  { name: 'cross-kit GM 51 equivalent ride match', source: GENERAL_MIDI, target: MM_GGD, pitch: 51, expected: 73, matched: true },
+  { name: 'cross-kit GM 37 unmatched occupied slot', source: GENERAL_MIDI, target: MM_GGD, pitch: 37, expected: 37, matched: false },
+  { name: 'cross-kit GM 40 unmatched absent slot', source: GENERAL_MIDI, target: MM_GGD, pitch: 40, expected: 40, matched: false },
+  { name: 'cross-kit GM 82 undefined source pitch', source: GENERAL_MIDI, target: MM_GGD, pitch: 82, expected: 82, matched: false },
+])('keeps preview resolution aligned with preset destination for $name', ({ source, target, pitch, expected, matched }) => {
+  const resolution = resolveMapping({ [pitch]: pitch }, source, target).get(pitch)
+  const resolved = transformMapping({ [pitch]: pitch }, source, target)
+
+  expect(resolution?.kind === 'identity' || resolution?.kind === 'exact' || resolution?.kind === 'equivalent').toBe(matched)
+  expect(resolution?.target).toBe(expected)
+  expect(resolved[pitch]).toBe(expected)
+})
+
 function serializedPitches(bytes: Uint8Array) {
   return parseMidi(bytes).tracks.flatMap((track) => track.flatMap((event) =>
     event.type === 'noteOn' || event.type === 'noteOff'
