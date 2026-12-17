@@ -103,7 +103,7 @@
         </p>
 
         <div
-          v-if="midi"
+          v-if="hasPlayableNotes"
           class="mt-5"
         >
           <label
@@ -167,7 +167,10 @@
           />
         </div>
 
-        <p class="mt-3 text-base text-muted">
+        <p
+          v-if="!midi || hasPlayableNotes"
+          class="mt-3 text-base text-muted"
+        >
           <template v-if="sourceLibrary === targetLibrary">
             Matching kits keep every note at its original pitch by default. You can still change individual notes below.
           </template>
@@ -207,10 +210,17 @@
         </div>
 
         <div
+          v-else-if="!hasPlayableNotes"
+          class="rounded border border-dashed border-line px-6 py-8 text-center text-base text-muted"
+        >
+          This MIDI file contains no playable notes. Choose another MIDI file.
+        </div>
+
+        <div
           v-else-if="rows.length === 0"
           class="rounded border border-dashed border-line px-6 py-8 text-center text-base text-muted"
         >
-          No notes on channel {{ selectedChannel }}. Pick another channel above.
+          No notes to remap on the selected channel.
         </div>
 
         <ul
@@ -317,7 +327,10 @@
           </h2>
         </div>
 
-        <p class="min-w-[10rem] flex-1 text-base text-muted">
+        <p
+          v-if="hasPlayableNotes"
+          class="min-w-[10rem] flex-1 text-base text-muted"
+        >
           {{ stats.remapped }} of {{ stats.total }} {{ stats.total === 1 ? 'pitch' : 'pitches' }} remapped
           <span
             v-if="stats.unmatched"
@@ -327,8 +340,8 @@
 
         <button
           type="button"
-          class="btn-led"
-          :disabled="rows.length === 0"
+          class="btn-led ml-auto"
+          :disabled="!hasPlayableNotes || rows.length === 0"
           @click="download"
         >
           Download remapped .mid
@@ -371,6 +384,7 @@ const configurationKey = computed(() =>
 const overrides = computed(() => overridesByConfiguration.get(configurationKey.value) ?? {})
 
 const channels = computed(() => midi.value?.channels ?? [])
+const hasPlayableNotes = computed(() => (midi.value?.noteCount ?? 0) > 0)
 
 const fileSummary = computed(() => {
   if (!midi.value) {
@@ -387,7 +401,7 @@ const targetInstruments = computed(() => PRESETS[targetLibrary.value])
 
 // Identity mapping of every pitch used by the file (on the selected channel).
 const baseMapping = computed<Mapping>(() => {
-  if (!midi.value) {
+  if (!midi.value || !hasPlayableNotes.value) {
     return {}
   }
 
@@ -555,7 +569,7 @@ async function loadFile(file: File) {
 }
 
 function download() {
-  if (!midi.value) {
+  if (!midi.value || !hasPlayableNotes.value || rows.value.length === 0) {
     return
   }
 
