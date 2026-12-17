@@ -288,6 +288,49 @@ test.each([
   expect(midi.remap({ 38: 37 }, 1)).toEqual(expected)
 })
 
+function formatOne(...tracks: string[]) {
+  const count = tracks.length.toString(16).padStart(4, '0')
+  const chunks = tracks.map((payload) => {
+    const length = (payload.length / 2).toString(16).padStart(8, '0')
+    return `4d54726b${length}${payload}`
+  })
+  return `4d546864000000060001${count}01e0${chunks.join('')}`
+}
+
+const conductor = '00ff2f00'
+const drumsAndBass = '009926640091265000912a40108926200081260000812a0000ff2f00'
+
+test.each([
+  {
+    name: 'Channel 6 sustain after a conductor track',
+    hex: formatOne(conductor, '00b5407f00ff2f00', '009926402089260000ff2f00'),
+    noteChannels: [9],
+    drumOffsets: [52, 56],
+  },
+  {
+    name: 'mixed controller channels with a running-status sustain-off',
+    hex: formatOne(conductor, '03b5407f00400000b2402605bf407f00ff2f00', drumsAndBass),
+    noteChannels: [1, 9],
+    drumOffsets: [63, 75],
+  },
+  {
+    name: 'a controller-only first track',
+    hex: formatOne('04b5407f10b5400000ff2f00', drumsAndBass),
+    noteChannels: [1, 9],
+    drumOffsets: [44, 56],
+  },
+])('keeps $name intact without making controller channels selectable', ({ hex, noteChannels, drumOffsets }) => {
+  const midi = midiFromHex(hex)
+  const expected = Buffer.from(hex, 'hex')
+  for (const offset of drumOffsets) expected[offset] = 37
+
+  expect(Buffer.from(midi.remap({}, 9)).toString('hex')).toBe(hex)
+  expect(Buffer.from(midi.remap({ 38: 37 }, 9))).toEqual(expected)
+  expect(Buffer.from(midi.remap({ 38: 37 }, 5)).toString('hex')).toBe(hex)
+  expect(midi.channels).toEqual(noteChannels)
+  expect(midi.generateMapping(5)).toEqual({})
+})
+
 test.each([
   { name: 'chunk', hex: singleTrack('009926402089260000ff2f00').slice(0, -2), error: 'Truncated MIDI chunk' },
   { name: 'payload', hex: singleTrack('00ff7f05ffff'), error: 'extends past the end' },
