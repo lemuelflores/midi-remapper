@@ -169,7 +169,7 @@
 
         <p class="mt-3 text-base text-muted">
           <template v-if="sourceLibrary === targetLibrary">
-            Source and target are the same kit, so every note stays where it is.
+            Matching kits keep every note at its original pitch by default. You can still change individual notes below.
           </template>
           <template v-else>
             The preset applies as soon as a file is loaded. Fine-tune any note below.

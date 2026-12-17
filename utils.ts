@@ -30,6 +30,11 @@ export function transformMapping(
   source: Instruments,
   target: Instruments,
 ): Mapping {
+  // A preset can assign the same instrument to multiple pitches.
+  if (source === target) {
+    return { ...input };
+  }
+
   // Loop once and create a map of target notes
   // instead of looping every time we need to convert.
   const targetInstrumentNote = new Map<string, number>();

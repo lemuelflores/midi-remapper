@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import { transformMapping, type Mapping } from './utils'
+import { GENERAL_MIDI, MM_GGD, OKW_AR_GGD } from './mapping'
 import { MidiFile } from './midi'
 import { parseMidi } from 'midi-file'
 
@@ -103,6 +104,23 @@ function singleTrack(payload: string) {
 function midiFromHex(hex: string): MidiFile {
   return new MidiFile(Buffer.from(hex, 'hex'))
 }
+
+test.each([
+  { name: 'General MIDI', kit: GENERAL_MIDI },
+  { name: 'Modern & Massive', kit: MM_GGD },
+  { name: 'One Kit Wonder: Aggressive Rock', kit: OKW_AR_GGD },
+])('exports all 128 pitches unchanged when both presets are $name', ({ kit }) => {
+  const notes = Array.from({ length: 128 }, (_, pitch) => {
+    const key = pitch.toString(16).padStart(2, '0')
+    return `0092${key}642082${key}20`
+  }).join('')
+  const original = singleTrack(`${notes}00ff2f00`)
+  const midi = midiFromHex(original)
+  const mapping = transformMapping(midi.generateMapping(2), kit, kit)
+
+  expect(mapping[43]).toBe(43)
+  expect(Buffer.from(midi.remap(mapping, 2)).toString('hex')).toBe(original)
+})
 
 function serializedPitches(bytes: Uint8Array) {
   return parseMidi(bytes).tracks.flatMap((track) => track.flatMap((event) =>
