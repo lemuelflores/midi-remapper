@@ -221,6 +221,42 @@ test('discovers notes across program changes without including non-note data in 
   expect(midi.generateMapping(5)).toEqual({})
 })
 
+test('preserves the audit C-major key signature through two identity exports', () => {
+  const input = singleTrack('00ff59020000009926642089260000ff2f00')
+  const first = midiFromHex(input).remap({})
+  const second = new MidiFile(first).remap({})
+
+  expect(Buffer.from(first).toString('hex')).toBe(input)
+  expect(Buffer.from(second).toString('hex')).toBe(input)
+})
+
+function keySignatureSweep() {
+  return Array.from({ length: 15 }, (_, index) => {
+    const sharpsOrFlats = index - 7
+    const signedByte = (sharpsOrFlats & 0xff).toString(16).padStart(2, '0')
+    // Major and minor, each 128 ticks after the preceding event.
+    return `8100ff5902${signedByte}008100ff5902${signedByte}01`
+  }).join('')
+}
+
+test.each([
+  { name: 'every legal key and mode at distinct ticks', keyEvents: keySignatureSweep() },
+  { name: 'no key signatures', keyEvents: '' },
+])('preserves $name through two edited exports', ({ keyEvents }) => {
+  // Both channels start at pitch 38; only Channel 10 is targeted.
+  const input = singleTrack(`0099266400912650${keyEvents}208926202081260000ff2f00`)
+  const expectedFirst = singleTrack(`0099256400912650${keyEvents}208925202081260000ff2f00`)
+  const expectedSecond = singleTrack(`0099246400912650${keyEvents}208924202081260000ff2f00`)
+  const midi = midiFromHex(input)
+  const first = midi.remap({ 38: 37 }, 9)
+  const second = new MidiFile(first).remap({ 37: 36 }, 9)
+
+  expect(Buffer.from(midi.remap({})).toString('hex')).toBe(input)
+  expect(Buffer.from(first).toString('hex')).toBe(expectedFirst)
+  expect(midi.remap({ 38: 37 }, 9)).toEqual(first)
+  expect(Buffer.from(second).toString('hex')).toBe(expectedSecond)
+})
+
 test.each([
   { name: 'chunk', hex: singleTrack('009926402089260000ff2f00').slice(0, -2), error: 'Truncated MIDI chunk' },
   { name: 'payload', hex: singleTrack('00ff7f05ffff'), error: 'extends past the end' },
