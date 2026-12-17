@@ -88,6 +88,18 @@ function indexTrack(bytes: Uint8Array, start: number, end: number, pitches: Pitc
   throw new Error('Missing MIDI end-of-track event')
 }
 
+function validateDivision(view: DataView) {
+  const division = view.getUint16(12)
+  if (division === 0) throw new Error('Invalid MIDI PPQ division')
+  if ((division & 0x8000) === 0) return
+
+  const frameRateCode = view.getInt8(12)
+  const ticksPerFrame = view.getUint8(13)
+  if (![-24, -25, -29, -30].includes(frameRateCode) || ticksPerFrame === 0) {
+    throw new Error('Invalid MIDI SMPTE division')
+  }
+}
+
 export class MidiFile {
   readonly #source: Uint8Array<ArrayBuffer>
   readonly #pitches: PitchLocation[] = []
@@ -110,6 +122,7 @@ export class MidiFile {
     if (format > 2 || declaredTracks === 0 || (format === 0 && declaredTracks !== 1)) {
       throw new Error('Invalid MIDI format or track count')
     }
+    validateDivision(view)
 
     let trackCount = 0
     let noteCount = 0

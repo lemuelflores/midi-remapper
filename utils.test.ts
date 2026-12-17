@@ -564,3 +564,44 @@ test('exports approved equivalents, unmatched pass-throughs and manual overrides
   )
   expect(Buffer.from(midi.remap(overridden, 9)).toString('hex')).toBe(expectedOverride)
 })
+
+const smpte = '4d5468640000000600000001e7284d54726b0000000c009926402089260000ff2f00'
+const type2 = '4d546864000000060002000201e0' +
+  '4d54726b0000000c009926402089260000ff2f00' +
+  '4d54726b0000000c009127402081270000ff2f00'
+const running = singleTrack('0099264020260000ff2f00')
+const tempo960 = '4d546864000000060000000103c0' +
+  '4d54726b0000001a00ff510307a1200c9f267837ff5103061a80648f260000ff2f00'
+
+test.each([
+  { name: 'SMPTE −25 fps', hex: smpte, channel: 9, offsets: [24, 28] },
+  { name: 'SMPTE −24 fps', hex: smpte.replace('e728', 'e828'), channel: 9, offsets: [24, 28] },
+  { name: 'SMPTE −29 drop-frame', hex: smpte.replace('e728', 'e328'), channel: 9, offsets: [24, 28] },
+  { name: 'SMPTE −30 fps', hex: smpte.replace('e728', 'e228'), channel: 9, offsets: [24, 28] },
+  { name: 'Format 2 independent sequences', hex: type2, channel: 9, offsets: [24, 28] },
+  { name: 'Format 0 at 480 PPQ with running status', hex: running, channel: 9, offsets: [24, 27] },
+  { name: 'Format 1 at 480 PPQ with a shared pitch on another channel', hex: multiple, channel: 9, offsets: [36, 40, 56, 60] },
+  { name: 'Format 0 at 960 PPQ with tempo changes', hex: tempo960, channel: 15, offsets: [31, 42] },
+])('preserves the entire file except for scoped pitches in $name', ({ hex, channel, offsets }) => {
+  const original = Buffer.from(hex, 'hex')
+  const expected = Buffer.from(original)
+  for (const offset of offsets) expected[offset] = 37
+
+  const midi = new MidiFile(original)
+  const edited = midi.remap({ 38: 37 }, channel)
+
+  expect(Buffer.from(midi.remap({}))).toEqual(original)
+  expect(Buffer.from(edited)).toEqual(expected)
+  expect(midi.remap({ 38: 37 }, channel)).toEqual(edited)
+  expect(new MidiFile(edited).remap({})).toEqual(edited)
+})
+
+test.each([
+  { name: 'zero PPQ', hex: running.replace('01e0', '0000'), error: 'Invalid MIDI PPQ division' },
+  { name: 'zero ticks per SMPTE frame', hex: smpte.replace('e728', 'e700'), error: 'Invalid MIDI SMPTE division' },
+  { name: 'a reserved SMPTE frame rate', hex: smpte.replace('e728', 'e628'), error: 'Invalid MIDI SMPTE division' },
+  { name: 'an out-of-range SMPTE frame rate', hex: smpte.replace('e728', 'ff28'), error: 'Invalid MIDI SMPTE division' },
+  { name: 'an unknown format', hex: running.replace('0600000001', '0600030001'), error: 'Invalid MIDI format or track count' },
+])('rejects $name before export', ({ hex, error }) => {
+  expect(() => midiFromHex(hex)).toThrow(new Error(error))
+})
