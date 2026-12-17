@@ -1,6 +1,24 @@
 import { expect, test } from 'vitest'
-import { transformMapping, type Mapping } from './utils'
-import { GENERAL_MIDI, MM_GGD, OKW_AR_GGD } from './mapping'
+import { resolveMapping, transformMapping, type Mapping } from './utils'
+import {
+  ACOUSTIC_BASS_DRUM,
+  CRASH_1,
+  CRASH_2,
+  CRASH_L,
+  CRASH_R,
+  GENERAL_MIDI,
+  HAT_PEDAL,
+  HAT_PEDAL_CHICK,
+  KICK,
+  MM_GGD,
+  OKW_AR_GGD,
+  RIDE_1,
+  RIDE_TIP,
+  SIDE_STICK,
+  SNARE_ELECTRIC,
+  TOM_FLOOR_LOW,
+  type Instruments,
+} from './mapping'
 import { MidiFile } from './midi'
 import { parseMidi } from 'midi-file'
 
@@ -361,4 +379,148 @@ test.each([
 
 test('rejects a destination outside the MIDI pitch range', () => {
   expect(() => midiFromHex(band).remap({ 38: 128 }, 9)).toThrow('Invalid MIDI pitch')
+})
+
+test.each([
+  {
+    name: 'GM -> MM',
+    source: GENERAL_MIDI,
+    target: MM_GGD,
+    expected: { 35: 36, 44: 55, 49: 58, 51: 73, 57: 61 },
+    kinds: { 35: 'equivalent', 44: 'equivalent', 49: 'equivalent', 51: 'equivalent', 57: 'equivalent' },
+    targets: { 35: KICK, 44: HAT_PEDAL_CHICK, 49: CRASH_L, 51: RIDE_TIP, 57: CRASH_R },
+  },
+  {
+    name: 'GM -> OKW',
+    source: GENERAL_MIDI,
+    target: OKW_AR_GGD,
+    expected: { 35: 36, 44: 55, 49: 58, 51: 73, 57: 61 },
+    kinds: { 35: 'equivalent', 44: 'equivalent', 49: 'equivalent', 51: 'equivalent', 57: 'equivalent' },
+    targets: { 35: KICK, 44: HAT_PEDAL_CHICK, 49: CRASH_L, 51: RIDE_TIP, 57: CRASH_R },
+  },
+  {
+    name: 'MM -> GM',
+    source: MM_GGD,
+    target: GENERAL_MIDI,
+    expected: { 36: 36, 55: 44, 58: 49, 61: 57, 73: 51 },
+    kinds: { 36: 'exact', 55: 'equivalent', 58: 'equivalent', 61: 'equivalent', 73: 'equivalent' },
+    targets: { 36: KICK, 55: HAT_PEDAL, 58: CRASH_1, 61: CRASH_2, 73: RIDE_1 },
+  },
+  {
+    name: 'OKW -> GM',
+    source: OKW_AR_GGD,
+    target: GENERAL_MIDI,
+    expected: { 36: 36, 55: 44, 58: 49, 61: 57, 73: 51 },
+    kinds: { 36: 'exact', 55: 'equivalent', 58: 'equivalent', 61: 'equivalent', 73: 'equivalent' },
+    targets: { 36: KICK, 55: HAT_PEDAL, 58: CRASH_1, 61: CRASH_2, 73: RIDE_1 },
+  },
+])('resolves approved equivalent articulations for $name', ({ source, target, expected, kinds, targets }) => {
+  const input: Mapping = Object.fromEntries(Object.keys(expected).map((note) => [Number(note), Number(note)]))
+  const resolved = resolveMapping(input, source, target)
+
+  expect(transformMapping(input, source, target)).toEqual(expected)
+  for (const [noteKey, expectedTarget] of Object.entries(expected)) {
+    const note = Number(noteKey)
+    expect(resolved.get(note)).toMatchObject({
+      note,
+      target: expectedTarget,
+      targetInstrument: targets[note as keyof typeof targets],
+      kind: kinds[note as keyof typeof kinds],
+    })
+  }
+})
+
+test('uses canonical MM_GGD floor tom 45 cross-kit while preserving same-kit identity for 43 and 45', () => {
+  expect(transformMapping({ 41: 41 }, GENERAL_MIDI, MM_GGD)).toEqual({ 41: 45 })
+  expect(transformMapping({ 41: 41 }, GENERAL_MIDI, OKW_AR_GGD)).toEqual({ 41: 45 })
+  expect(transformMapping({ 45: 45 }, OKW_AR_GGD, MM_GGD)).toEqual({ 45: 45 })
+  expect(transformMapping({ 43: 43, 45: 45 }, MM_GGD, OKW_AR_GGD)).toEqual({ 43: 45, 45: 45 })
+  expect(transformMapping({ 43: 43, 45: 45 }, MM_GGD, GENERAL_MIDI)).toEqual({ 43: 41, 45: 41 })
+
+  const mmIdentity = resolveMapping({ 43: 43, 45: 45 }, MM_GGD, MM_GGD)
+  expect(mmIdentity.get(43)).toMatchObject({ target: 43, sourceInstrument: TOM_FLOOR_LOW, kind: 'identity' })
+  expect(mmIdentity.get(45)).toMatchObject({ target: 45, sourceInstrument: TOM_FLOOR_LOW, kind: 'identity' })
+
+  const gmIdentity = resolveMapping({ 35: 35, 36: 36 }, GENERAL_MIDI, GENERAL_MIDI)
+  expect(gmIdentity.get(35)).toMatchObject({ target: 35, sourceInstrument: ACOUSTIC_BASS_DRUM, kind: 'identity' })
+  expect(gmIdentity.get(36)).toMatchObject({ target: 36, sourceInstrument: KICK, kind: 'identity' })
+})
+
+test('prefers exact instrument matches over equivalents when both exist in the target kit', () => {
+  const source: Instruments = { 49: CRASH_1, 36: KICK }
+  const target: Instruments = { 10: CRASH_1, 58: CRASH_L, 35: ACOUSTIC_BASS_DRUM, 36: KICK }
+  const resolved = resolveMapping({ 49: 49, 36: 36 }, source, target)
+
+  expect(resolved.get(49)).toMatchObject({ target: 10, targetInstrument: CRASH_1, kind: 'exact' })
+  expect(resolved.get(36)).toMatchObject({ target: 36, targetInstrument: KICK, kind: 'exact' })
+})
+
+test.each([
+  { name: 'GM -> MM', target: MM_GGD },
+  { name: 'GM -> OKW', target: OKW_AR_GGD },
+])('keeps unapproved GM hits unmatched and undefined pitches unknown for $name', ({ target }) => {
+  const input: Mapping = { 37: 37, 40: 40, 47: 47, 82: 82 }
+  const resolved = resolveMapping(input, GENERAL_MIDI, target)
+
+  expect(transformMapping(input, GENERAL_MIDI, target)).toEqual({ 37: 37, 40: 40, 47: 47, 82: 82 })
+  expect(resolved.get(37)).toMatchObject({ target: 37, sourceInstrument: SIDE_STICK, kind: 'unmatched' })
+  expect(resolved.get(40)).toMatchObject({ target: 40, sourceInstrument: SNARE_ELECTRIC, kind: 'unmatched' })
+  expect(resolved.get(47)).toMatchObject({ target: 47, kind: 'unmatched' })
+  expect(resolved.get(82)).toMatchObject({ target: 82, sourceInstrument: null, kind: 'unknown' })
+})
+
+test.each([
+  { name: 'GM -> GM', source: GENERAL_MIDI, target: GENERAL_MIDI, identity: 47, exact: 0, equivalent: 0, unmatched: 0, changed: 0 },
+  { name: 'GM -> MM', source: GENERAL_MIDI, target: MM_GGD, identity: 0, exact: 9, equivalent: 5, unmatched: 33, changed: 13 },
+  { name: 'GM -> OKW', source: GENERAL_MIDI, target: OKW_AR_GGD, identity: 0, exact: 8, equivalent: 5, unmatched: 34, changed: 12 },
+  { name: 'MM -> GM', source: MM_GGD, target: GENERAL_MIDI, identity: 0, exact: 10, equivalent: 4, unmatched: 14, changed: 13 },
+  { name: 'MM -> MM', source: MM_GGD, target: MM_GGD, identity: 28, exact: 0, equivalent: 0, unmatched: 0, changed: 0 },
+  { name: 'MM -> OKW', source: MM_GGD, target: OKW_AR_GGD, identity: 0, exact: 22, equivalent: 0, unmatched: 6, changed: 2 },
+  { name: 'OKW -> GM', source: OKW_AR_GGD, target: GENERAL_MIDI, identity: 0, exact: 8, equivalent: 4, unmatched: 10, changed: 11 },
+  { name: 'OKW -> MM', source: OKW_AR_GGD, target: MM_GGD, identity: 0, exact: 21, equivalent: 0, unmatched: 1, changed: 1 },
+  { name: 'OKW -> OKW', source: OKW_AR_GGD, target: OKW_AR_GGD, identity: 22, exact: 0, equivalent: 0, unmatched: 0, changed: 0 },
+])('maintains expected nine-pair census counts for $name', ({ source, target, identity, exact, equivalent, unmatched, changed }) => {
+  const input: Mapping = Object.fromEntries(Object.keys(source).map((note) => [Number(note), Number(note)]))
+  const resolved = resolveMapping(input, source, target)
+  const transformed = transformMapping(input, source, target)
+
+  const counts = { identity: 0, exact: 0, equivalent: 0, unmatched: 0, unknown: 0 }
+  let pitchChanges = 0
+
+  for (const [note, resolution] of resolved) {
+    counts[resolution.kind]++
+    expect(transformed[note]).toBe(resolution.target)
+    if (resolution.target !== note) {
+      pitchChanges++
+    }
+  }
+
+  expect(counts).toEqual({ identity, exact, equivalent, unmatched, unknown: 0 })
+  expect(pitchChanges).toBe(changed)
+})
+
+test('exports approved equivalents, unmatched pass-throughs and manual overrides with channel isolation', () => {
+  // Channel 10: 35 (acoustic bass drum), 37 (side stick), 38 (snare), 49 (crash 1), 51 (ride 1), 82 (unknown)
+  // Channel 2 negative control: 49
+  const original = singleTrack(
+    '00992364009925640099266400993164009131500099336400995264' +
+    '0089232000892520008926200089312000813100008933200089522000ff2f00',
+  )
+  const midi = midiFromHex(original)
+  const preset = transformMapping(midi.generateMapping(9), GENERAL_MIDI, MM_GGD)
+
+  expect(preset).toEqual({ 35: 36, 37: 37, 38: 37, 49: 58, 51: 73, 82: 82 })
+
+  const expectedPreset = singleTrack(
+    '00992464009925640099256400993a64009131500099496400995264' +
+    '00892420008925200089252000893a2000813100008949200089522000ff2f00',
+  )
+  expect(Buffer.from(midi.remap(preset, 9)).toString('hex')).toBe(expectedPreset)
+
+  const overridden = { ...preset, 49: 0 }
+  const expectedOverride = singleTrack(
+    '00992464009925640099256400990064009131500099496400995264' +
+    '0089242000892520008925200089002000813100008949200089522000ff2f00',
+  )
+  expect(Buffer.from(midi.remap(overridden, 9)).toString('hex')).toBe(expectedOverride)
 })

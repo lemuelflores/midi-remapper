@@ -186,6 +186,19 @@ const OKW_AR_GGD = {
   83: SPLASH_CHOKE,
 };
 
+// Approved cross-kit fallbacks tried in order when a target kit lacks an exact instrument ID.
+const INSTRUMENT_EQUIVALENTS: Readonly<Record<string, readonly string[]>> = {
+  [ACOUSTIC_BASS_DRUM]: [KICK],
+  [CRASH_1]: [CRASH_L],
+  [CRASH_L]: [CRASH_1],
+  [CRASH_2]: [CRASH_R],
+  [CRASH_R]: [CRASH_2],
+  [RIDE_1]: [RIDE_TIP],
+  [RIDE_TIP]: [RIDE_1],
+  [HAT_PEDAL]: [HAT_PEDAL_CHICK],
+  [HAT_PEDAL_CHICK]: [HAT_PEDAL],
+};
+
 export {
   // Export all constants
   KICK,
@@ -259,4 +272,5 @@ export {
   GENERAL_MIDI,
   MM_GGD,
   OKW_AR_GGD,
+  INSTRUMENT_EQUIVALENTS,
 };

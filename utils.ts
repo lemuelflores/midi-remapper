@@ -1,4 +1,4 @@
-import type { Instruments } from "./mapping";
+import { INSTRUMENT_EQUIVALENTS, type Instruments } from "./mapping";
 
 const NOTE_NAMES = [
   'C',
@@ -25,41 +25,130 @@ export interface Mapping {
   [note: number]: number;
 }
 
+export type ResolutionKind = 'identity' | 'exact' | 'equivalent' | 'unknown' | 'unmatched';
+
+export interface NoteResolution {
+  note: number;
+  target: number;
+  sourceInstrument: string | null;
+  targetInstrument: string | null;
+  kind: ResolutionKind;
+}
+
+function buildTargetInstrumentMap(target: Instruments): Map<string, number> {
+  const targetInstrumentNote = new Map<string, number>();
+
+  // Ascending pitch order keeps the higher pitch as the canonical cross-kit target
+  // when a kit defines alternative notes for one instrument (e.g. MM_GGD 43/45 -> 45).
+  for (const [note, instrument] of Object.entries(target)) {
+    targetInstrumentNote.set(instrument, parseInt(note, 10));
+  }
+
+  return targetInstrumentNote;
+}
+
+export function resolveMapping(
+  input: Mapping,
+  source: Instruments,
+  target: Instruments,
+): Map<number, NoteResolution> {
+  const resolutions = new Map<number, NoteResolution>();
+
+  // A preset can assign the same instrument to multiple pitches.
+  if (source === target) {
+    for (const [note, originalTargetNote] of Object.entries(input)) {
+      const noteAsNum = parseInt(note, 10);
+      const sourceInstrument = source[noteAsNum] ?? null;
+
+      resolutions.set(noteAsNum, {
+        note: noteAsNum,
+        target: originalTargetNote,
+        sourceInstrument,
+        targetInstrument: target[originalTargetNote] ?? null,
+        kind: sourceInstrument ? 'identity' : 'unknown',
+      });
+    }
+
+    return resolutions;
+  }
+
+  const targetInstrumentNote = buildTargetInstrumentMap(target);
+
+  for (const [note, originalTargetNote] of Object.entries(input)) {
+    const noteAsNum = parseInt(note, 10);
+    const sourceInstrument = source[noteAsNum] ?? null;
+
+    if (!sourceInstrument) {
+      resolutions.set(noteAsNum, {
+        note: noteAsNum,
+        target: originalTargetNote,
+        sourceInstrument: null,
+        targetInstrument: target[originalTargetNote] ?? null,
+        kind: 'unknown',
+      });
+      continue;
+    }
+
+    const exactTarget = targetInstrumentNote.get(sourceInstrument);
+    if (exactTarget !== undefined) {
+      resolutions.set(noteAsNum, {
+        note: noteAsNum,
+        target: exactTarget,
+        sourceInstrument,
+        targetInstrument: sourceInstrument,
+        kind: 'exact',
+      });
+      continue;
+    }
+
+    const equivalents = INSTRUMENT_EQUIVALENTS[sourceInstrument];
+    let matchedEquivalent: { target: number; instrument: string } | null = null;
+
+    if (equivalents) {
+      for (const equivalent of equivalents) {
+        const equivalentTarget = targetInstrumentNote.get(equivalent);
+        if (equivalentTarget !== undefined) {
+          matchedEquivalent = { target: equivalentTarget, instrument: equivalent };
+          break;
+        }
+      }
+    }
+
+    if (matchedEquivalent) {
+      resolutions.set(noteAsNum, {
+        note: noteAsNum,
+        target: matchedEquivalent.target,
+        sourceInstrument,
+        targetInstrument: matchedEquivalent.instrument,
+        kind: 'equivalent',
+      });
+      continue;
+    }
+
+    resolutions.set(noteAsNum, {
+      note: noteAsNum,
+      target: originalTargetNote,
+      sourceInstrument,
+      targetInstrument: target[originalTargetNote] ?? null,
+      kind: 'unmatched',
+    });
+  }
+
+  return resolutions;
+}
+
 export function transformMapping(
   input: Mapping,
   source: Instruments,
   target: Instruments,
 ): Mapping {
-  // A preset can assign the same instrument to multiple pitches.
-  if (source === target) {
-    return { ...input };
+  const output: Mapping = {};
+
+  for (const [note, resolution] of resolveMapping(input, source, target)) {
+    output[note] = resolution.target;
   }
 
-  // Loop once and create a map of target notes
-  // instead of looping every time we need to convert.
-  const targetInstrumentNote = new Map<string, number>();
-
-  for (const [note, instrument] of Object.entries(target)) {
-    targetInstrumentNote.set(instrument, parseInt(note, 10));
-  }
-
-  return Object.fromEntries(
-    Object.entries(input).map(([note, originalTargetNote]) => {
-      const noteAsNum = parseInt(note, 10);
-      const instrumentName = source[noteAsNum];
-
-      // Source map does not have an instrument for this note.
-      // Keep the original key:value pair.
-      if (!instrumentName) {
-        return [noteAsNum, originalTargetNote];
-      }
-
-      // Source map has an instrument for this note.
-      // Check if the target map has a note for this instrument.
-      // If not, keep the original key:value pair.
-      return [noteAsNum, targetInstrumentNote.get(instrumentName) ?? originalTargetNote];
-    }),
-  );
+  return output;
 }
 
 // This should do it for now.

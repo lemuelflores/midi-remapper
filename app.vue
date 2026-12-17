@@ -338,7 +338,7 @@
 </template>
 
 <script setup lang="ts">
-import { getName, midiToNote, transformMapping, type Mapping } from '@/utils';
+import { getName, midiToNote, resolveMapping, type Mapping } from '@/utils';
 import { MidiFile } from './midi';
 import { GENERAL_MIDI, MM_GGD, OKW_AR_GGD, type Instruments } from './mapping';
 
@@ -381,16 +381,6 @@ const fileSummary = computed(() => {
 const sourceInstruments = computed(() => PRESETS[sourceLibrary.value])
 const targetInstruments = computed(() => PRESETS[targetLibrary.value])
 
-const targetNoteByInstrument = computed(() => {
-  const map = new Map<string, number>()
-
-  for (const [note, instrument] of Object.entries(targetInstruments.value)) {
-    map.set(instrument, Number(note))
-  }
-
-  return map
-})
-
 // Identity mapping of every pitch used by the file (on the selected channel).
 const baseMapping = computed<Mapping>(() => {
   if (!midi.value) {
@@ -400,10 +390,21 @@ const baseMapping = computed<Mapping>(() => {
   return midi.value.generateMapping(selectedChannel.value)
 })
 
-// The preset layer, always derived fresh from the base so it can never compound.
-const presetMapping = computed<Mapping>(() =>
-  transformMapping(baseMapping.value, sourceInstruments.value, targetInstruments.value)
+// Shared preset resolution used for both preview feedback and export.
+const presetResolutions = computed(() =>
+  resolveMapping(baseMapping.value, sourceInstruments.value, targetInstruments.value)
 )
+
+// The preset layer, always derived fresh from the base so it can never compound.
+const presetMapping = computed<Mapping>(() => {
+  const output: Mapping = {}
+
+  for (const [note, resolution] of presetResolutions.value) {
+    output[note] = resolution.target
+  }
+
+  return output
+})
 
 // Final mapping: manual override > preset > original.
 const mapping = computed<Mapping>(() => {
@@ -427,19 +428,18 @@ interface Row {
 }
 
 const rows = computed<Row[]>(() =>
-  Object.keys(baseMapping.value).map((key) => {
-    const note = Number(key)
-    const instrument = sourceInstruments.value[note] ?? null
+  Array.from(presetResolutions.value.values(), (resolution) => {
+    const { note, sourceInstrument, target: presetTarget, kind } = resolution
     const overridden = overrides.value[note] !== undefined
-      && overrides.value[note] !== presetMapping.value[note]
+      && overrides.value[note] !== presetTarget
 
     return {
       note,
       target: mapping.value[note],
-      sourceInstrument: instrument ? getName(instrument) : null,
+      sourceInstrument: sourceInstrument ? getName(sourceInstrument) : null,
       overridden,
-      unknown: !instrument,
-      unmatched: !!instrument && !targetNoteByInstrument.value.has(instrument),
+      unknown: kind === 'unknown',
+      unmatched: kind === 'unmatched',
     }
   })
 )
