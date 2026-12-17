@@ -1,4 +1,3 @@
-import type { Midi } from "@tonejs/midi";
 import type { Instruments } from "./mapping";
 
 const NOTE_NAMES = [
@@ -24,26 +23,6 @@ export function midiToNote(midi: number): string {
 
 export interface Mapping {
   [note: number]: number;
-}
-
-export function generateMappingFromMIDI(midi: Midi, channel = -1): Mapping {
-  const output: Mapping = {};
-  const notes = midi.tracks
-    .filter((track) => {
-      // Not filtering by channel
-      if (channel === -1) {
-        return true
-      }
-
-      return track.channel === channel
-    })
-    .flatMap((track) => track.notes);
-
-  for (const note of notes) {
-    output[note.midi] = note.midi;
-  }
-
-  return output;
 }
 
 export function transformMapping(
@@ -76,22 +55,6 @@ export function transformMapping(
       return [noteAsNum, targetInstrumentNote.get(instrumentName) ?? originalTargetNote];
     }),
   );
-}
-
-export function remapMIDI(midi: Midi, mapping: Mapping, channel = -1): Midi {
-  const newMidi = midi.clone();
-
-  newMidi.tracks.forEach((track) => {
-    if (channel !== -1 && track.channel !== channel) {
-      return;
-    }
-
-    track.notes.forEach((note) => {
-      note.midi = mapping[note.midi] ?? note.midi;
-    })
-  })
-
-  return newMidi;
 }
 
 // This should do it for now.

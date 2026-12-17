@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
-import { generateMappingFromMIDI, remapMIDI, transformMapping } from './utils'
-import { Midi } from '@tonejs/midi'
+import { transformMapping, type Mapping } from './utils'
+import { MidiFile } from './midi'
 import { parseMidi } from 'midi-file'
 
 test('it should remap correctly', () => {
@@ -78,55 +78,30 @@ test('it should keep original note if not in source or target mapping', () => {
 })
 
 test('it should generate mapping from MIDI', () => {
-  const midi = new Midi()
-  const track = midi.addTrack()
-
-  track.addNote({
-    midi: 60,
-    time: 0,
-    duration: 1,
-  })
-
-  track.addNote({
-    midi: 61,
-    time: 1,
-    duration: 1,
-  })
-
-  const mapping = generateMappingFromMIDI(midi)
+  const midi = midiFromHex(singleTrack('00903c4020803c0000903d4020803d0000ff2f00'))
+  const mapping = midi.generateMapping()
 
   expect(mapping[60], 'Should have note 60').toBe(60)
   expect(mapping[61], 'Should have note 61').toBe(61)
 })
 
 test('it should generate remapped MIDI', () => {
-  const midi = new Midi()
-  const track = midi.addTrack()
+  const midi = midiFromHex(singleTrack('00903c4020803c0000903d4020803d0000ff2f00'))
+  const output = midi.remap({ 60: 1 })
 
-  track.addNote({
-    midi: 60,
-    time: 0,
-    duration: 1,
-  })
-
-  track.addNote({
-    midi: 61,
-    time: 1,
-    duration: 1,
-  })
-
-  const mapping = {
-    60: 1,
-  }
-
-  const newMidi = remapMIDI(midi, mapping)
-
-  expect(newMidi.tracks[0].notes[0].midi, 'Should remap 60 to 1').toBe(1)
-  expect(newMidi.tracks[0].notes[1].midi, 'Should keep 61').toBe(61)
+  expect(serializedPitches(output)).toEqual([
+    [1, 'noteOn', 1], [1, 'noteOff', 1],
+    [1, 'noteOn', 61], [1, 'noteOff', 61],
+  ])
 })
 
-function midiFromHex(hex: string): Midi {
-  return new Midi(Uint8Array.from(Buffer.from(hex, 'hex')))
+function singleTrack(payload: string) {
+  const length = (payload.length / 2).toString(16).padStart(8, '0')
+  return `4d546864000000060000000101e04d54726b${length}${payload}`
+}
+
+function midiFromHex(hex: string): MidiFile {
+  return new MidiFile(Buffer.from(hex, 'hex'))
 }
 
 function serializedPitches(bytes: Uint8Array) {
@@ -151,16 +126,16 @@ test.each([
   { name: 'All channels in band', hex: band, channel: -1, drum: 37, bass: 37 },
   { name: 'absent channel in band', hex: band, channel: 8, drum: 38, bass: 38 },
 ])('exports only eligible starts and releases for $name', ({ hex, channel, drum, bass }) => {
-  const output = remapMIDI(midiFromHex(hex), { 38: 37 }, channel).toArray()
+  const output = midiFromHex(hex).remap({ 38: 37 }, channel)
 
   expect(serializedPitches(output)).toEqual([
-    [10, 'noteOn', drum], [10, 'noteOff', drum],
-    [2, 'noteOn', bass], [2, 'noteOn', 42], [2, 'noteOff', bass], [2, 'noteOff', 42],
+    [10, 'noteOn', drum], [2, 'noteOn', bass], [2, 'noteOn', 42],
+    [10, 'noteOff', drum], [2, 'noteOff', bass], [2, 'noteOff', 42],
   ])
 })
 
 test('exports both targeted tracks without changing a shared pitch on a third track', () => {
-  const output = remapMIDI(midiFromHex(multiple), { 38: 0 }, 9).toArray()
+  const output = midiFromHex(multiple).remap({ 38: 0 }, 9)
 
   expect(serializedPitches(output)).toEqual([
     [10, 'noteOn', 0], [10, 'noteOff', 0],
@@ -173,7 +148,7 @@ test.each([
   { channel: 1, first: 0, last: 38 },
   { channel: 16, first: 38, last: 0 },
 ])('targets Channel $channel with a running-status velocity-zero release in the input', ({ channel, first, last }) => {
-  const output = remapMIDI(midiFromHex(outerChannels), { 38: 0 }, channel - 1).toArray()
+  const output = midiFromHex(outerChannels).remap({ 38: 0 }, channel - 1)
 
   expect(serializedPitches(output)).toEqual([
     [1, 'noteOn', first], [1, 'noteOff', first],
@@ -185,12 +160,77 @@ test('exports repeatably from the original pitches', () => {
   const input = midiFromHex(band)
   const mapping = { 38: 37, 37: 36 }
 
-  const first = remapMIDI(input, mapping, 9).toArray()
-  const second = remapMIDI(input, mapping, 9).toArray()
+  const first = input.remap(mapping, 9)
+  const second = input.remap(mapping, 9)
 
   expect(second).toEqual(first)
-  expect(serializedPitches(remapMIDI(input, {}).toArray())).toEqual([
-    [10, 'noteOn', 38], [10, 'noteOff', 38],
-    [2, 'noteOn', 38], [2, 'noteOn', 42], [2, 'noteOff', 38], [2, 'noteOff', 42],
-  ])
+  expect(Buffer.from(input.remap({})).toString('hex')).toBe(band)
+})
+
+test('keeps the source independent of both input and output arrays', () => {
+  const bytes = Buffer.from(band, 'hex')
+  const midi = new MidiFile(bytes)
+  const output = midi.remap({ 38: 37 }, 9)
+  bytes.fill(0)
+  output.fill(0)
+
+  expect(Buffer.from(midi.remap({})).toString('hex')).toBe(band)
+})
+
+const expressive = '4d546864000000060000000101e04d54726b0000003f' +
+  '00ff5902000000ff58040603240800ff510307a12000f0030102f700b904410099266403e1704200a1261a00d12f0089263701b97f0000b97b00830fff2f00'
+
+test.each<{ name: string; mapping: Mapping }>([
+  { name: 'empty map', mapping: {} },
+  { name: 'explicit identity', mapping: { 38: 38 } },
+])('preserves the original expressive MIDI with an $name', ({ mapping }) => {
+  const output = midiFromHex(expressive).remap(mapping)
+
+  expect(Buffer.from(output).toString('hex')).toBe(expressive)
+})
+
+test('changes only the scoped start and release bytes in a mixed-channel track', () => {
+  const output = midiFromHex(band).remap({ 38: 37 }, 9)
+  const expected = Buffer.from(band, 'hex')
+  expected[24] = 37
+  expected[36] = 37
+
+  expect(output).toEqual(Uint8Array.from(expected))
+})
+
+test('retains running status, opaque payloads and simultaneous events through pitch swaps and chains', () => {
+  const original = singleTrack(
+    '00ff7f039900ff00f70389270000990064007f6400266400276400286400a9265000890037007f20009926000027000028008360ff2f00',
+  )
+  const expected = singleTrack(
+    '00ff7f039900ff00f70389270000997f6400006400276400286400266400a9265000897f37000020009927000028000026008360ff2f00',
+  )
+  const output = midiFromHex(original).remap({ 0: 127, 127: 0, 38: 39, 39: 40, 40: 38 }, 9)
+
+  expect(Buffer.from(output).toString('hex')).toBe(expected)
+  expect(new MidiFile(output).remap({})).toEqual(output)
+})
+
+test('discovers notes across program changes without including non-note data in the preview', () => {
+  const midi = midiFromHex(singleTrack('0091264010c12220812610009127433081271000b5407f00ff2f00'))
+
+  expect(midi.channels).toEqual([1])
+  expect(midi.noteCount).toBe(2)
+  expect(midi.noteTrackCount).toBe(1)
+  expect(midi.generateMapping(1)).toEqual({ 38: 38, 39: 39 })
+  expect(midi.generateMapping(5)).toEqual({})
+})
+
+test.each([
+  { name: 'chunk', hex: singleTrack('009926402089260000ff2f00').slice(0, -2), error: 'Truncated MIDI chunk' },
+  { name: 'payload', hex: singleTrack('00ff7f05ffff'), error: 'extends past the end' },
+  { name: 'delta', hex: singleTrack('818181810000ff2f00'), error: 'exceeds four bytes' },
+  { name: 'running status after a meta event', hex: singleTrack('0099264000ff010000260000ff2f00'), error: 'no running status' },
+  { name: 'channel event containing a status in place of velocity', hex: singleTrack('0099268900ff2f00'), error: 'Invalid MIDI event data byte' },
+])('rejects a malformed $name without exporting partial data', ({ hex, error }) => {
+  expect(() => midiFromHex(hex)).toThrow(error)
+})
+
+test('rejects a destination outside the MIDI pitch range', () => {
+  expect(() => midiFromHex(band).remap({ 38: 128 }, 9)).toThrow('Invalid MIDI pitch')
 })

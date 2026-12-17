@@ -338,8 +338,8 @@
 </template>
 
 <script setup lang="ts">
-import { generateMappingFromMIDI, getName, midiToNote, remapMIDI, transformMapping, type Mapping } from '@/utils';
-import { Midi } from '@tonejs/midi';
+import { getName, midiToNote, transformMapping, type Mapping } from '@/utils';
+import { MidiFile } from './midi';
 import { GENERAL_MIDI, MM_GGD, OKW_AR_GGD, type Instruments } from './mapping';
 
 const PRESETS: Record<string, Instruments> = {
@@ -355,10 +355,7 @@ const SHORT_NAMES: Record<string, string> = {
 }
 
 const filename = ref('')
-// Midi maintains private WeakMap links between its nested objects. Keep the
-// instance out of Vue's deep reactivity so those links remain valid when it is
-// cloned for download.
-const midi = shallowRef<null | Midi>(null)
+const midi = shallowRef<null | MidiFile>(null)
 const loadError = ref('')
 const dragging = ref(false)
 const selectedChannel = ref(-1)
@@ -369,27 +366,14 @@ const targetLibrary = ref('mm-ggd')
 // Manual per-note choices, layered on top of the preset mapping.
 const overrides = ref<Record<number, number>>({})
 
-const channels = computed(() => {
-  if (!midi.value) {
-    return []
-  }
-
-  const found = new Set(
-    midi.value.tracks
-      .filter((track) => track.notes.length > 0)
-      .map((track) => track.channel)
-  )
-
-  return [...found].sort((a, b) => a - b)
-})
+const channels = computed(() => midi.value?.channels ?? [])
 
 const fileSummary = computed(() => {
   if (!midi.value) {
     return ''
   }
 
-  const noteTotal = midi.value.tracks.reduce((sum, track) => sum + track.notes.length, 0)
-  const trackTotal = midi.value.tracks.filter((track) => track.notes.length > 0).length
+  const { noteCount: noteTotal, noteTrackCount: trackTotal } = midi.value
 
   return `${noteTotal} ${noteTotal === 1 ? 'note' : 'notes'} across ${trackTotal} ${trackTotal === 1 ? 'track' : 'tracks'}`
 })
@@ -413,7 +397,7 @@ const baseMapping = computed<Mapping>(() => {
     return {}
   }
 
-  return generateMappingFromMIDI(midi.value, selectedChannel.value)
+  return midi.value.generateMapping(selectedChannel.value)
 })
 
 // The preset layer, always derived fresh from the base so it can never compound.
@@ -553,7 +537,7 @@ async function loadFile(file: File) {
   }
 
   try {
-    const parsed = new Midi(await file.arrayBuffer())
+    const parsed = new MidiFile(new Uint8Array(await file.arrayBuffer()))
 
     midi.value = parsed
     filename.value = file.name
@@ -570,9 +554,9 @@ function download() {
     return
   }
 
-  const newMidi = remapMIDI(midi.value, mapping.value, selectedChannel.value)
+  const output = midi.value.remap(mapping.value, selectedChannel.value)
 
-  const blob = new Blob([newMidi.toArray()], {
+  const blob = new Blob([output], {
     type: 'audio/midi',
   })
 
