@@ -563,7 +563,10 @@ function onDrop(evt: DragEvent) {
   }
 }
 
+let latestLoadId = 0
+
 async function loadFile(file: File) {
+  const loadId = ++latestLoadId
   loadError.value = ''
 
   if (!/\.midi?$/i.test(file.name)) {
@@ -572,7 +575,13 @@ async function loadFile(file: File) {
   }
 
   try {
-    const parsed = new MidiFile(new Uint8Array(await file.arrayBuffer()))
+    const buffer = await file.arrayBuffer()
+
+    if (loadId !== latestLoadId) {
+      return
+    }
+
+    const parsed = new MidiFile(new Uint8Array(buffer))
 
     midi.value = parsed
     filename.value = file.name
@@ -581,6 +590,10 @@ async function loadFile(file: File) {
       ? parsed.channels[0]
       : null
   } catch (error) {
+    if (loadId !== latestLoadId) {
+      return
+    }
+
     loadError.value = `Couldn't read "${file.name}". Export it from your DAW again and retry.`
     console.error(error)
   }
