@@ -331,6 +331,14 @@
       v-if="midi"
       class="fixed inset-x-0 bottom-0 z-10 border-t border-line bg-panel/95 backdrop-blur"
     >
+      <p
+        role="alert"
+        class="mx-auto max-w-4xl px-6 text-base text-signal"
+        :class="{ 'pt-3': exportError }"
+      >
+        {{ exportError }}
+      </p>
+
       <div class="mx-auto flex max-w-4xl flex-wrap items-center gap-x-6 gap-y-3 px-6 py-4">
         <div class="flex items-center gap-2.5">
           <span
@@ -386,6 +394,7 @@ const SHORT_NAMES: Record<string, string> = {
 const filename = ref('')
 const midi = shallowRef<null | MidiFile>(null)
 const loadError = ref('')
+const exportError = ref('')
 const dragging = ref(false)
 const selectedChannel = ref<number | null>(null)
 
@@ -589,6 +598,7 @@ async function loadFile(file: File) {
     selectedChannel.value = parsed.noteCount > 0 && parsed.channels.length === 1
       ? parsed.channels[0]
       : null
+    exportError.value = ''
   } catch (error) {
     if (loadId !== latestLoadId) {
       return
@@ -599,33 +609,44 @@ async function loadFile(file: File) {
   }
 }
 
-function download() {
+async function download() {
   const channel = selectedChannel.value
   if (!midi.value || channel === null || rows.value.length === 0) {
     return
   }
 
-  const output = midi.value.remap(mapping.value, channel)
+  try {
+    const output = midi.value.remap(mapping.value, channel)
+    const blob = new Blob([output], { type: 'audio/midi' })
+    const url = URL.createObjectURL(blob)
 
-  const blob = new Blob([output], {
-    type: 'audio/midi',
-  })
+    try {
+      const link = document.createElement('a')
+      link.href = url
+      link.download = /\.midi?$/i.test(filename.value)
+        ? filename.value.replace(/\.midi?$/i, (match) => ` (remapped)${match}`)
+        : `${filename.value} (remapped).mid`
+      link.click()
+    } finally {
+      // Keep the URL valid while the browser handles the click.
+      setTimeout(() => URL.revokeObjectURL(url), 0)
+    }
+  } catch (error) {
+    exportError.value = "Couldn't start the download. Your mapping is unchanged. Try downloading again."
+    console.error(error)
+    return
+  }
 
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
+  exportError.value = ''
 
-  a.href = url
-  a.download = /\.midi?$/i.test(filename.value)
-    ? filename.value.replace(/\.midi?$/i, (match) => ` (remapped)${match}`)
-    : `${filename.value} (remapped).mid`
-  a.click()
-
-  URL.revokeObjectURL(url)
-
-  umTrackEvent('download', {
-    source: sourceLibrary.value,
-    target: targetLibrary.value,
-  })
+  try {
+    await umTrackEvent('download', {
+      source: sourceLibrary.value,
+      target: targetLibrary.value,
+    })
+  } catch (error) {
+    console.error('Could not track the download request', error)
+  }
 }
 
 onMounted(() => {
