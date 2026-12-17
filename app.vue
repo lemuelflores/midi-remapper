@@ -116,7 +116,14 @@
             id="channel"
             v-model="selectedChannel"
             class="select-hw mt-1.5 max-w-xs"
+            :aria-describedby="selectedChannel === null ? 'channel-prompt' : undefined"
           >
+            <option
+              :value="null"
+              disabled
+            >
+              Choose a channel
+            </option>
             <option :value="-1">
               All channels
             </option>
@@ -168,14 +175,14 @@
         </div>
 
         <p
-          v-if="!midi || hasPlayableNotes"
+          v-if="!midi || selectedChannel !== null"
           class="mt-3 text-base text-muted"
         >
           <template v-if="sourceLibrary === targetLibrary">
             Matching kits keep every note at its original pitch by default. You can still change individual notes below.
           </template>
           <template v-else>
-            The preset applies as soon as a file is loaded. Fine-tune any note below.
+            The preset maps notes in the selected scope. Fine-tune any note below.
           </template>
           Manual edits are remembered separately for each channel selection and kit pair in this file.
         </p>
@@ -214,6 +221,14 @@
           class="rounded border border-dashed border-line px-6 py-8 text-center text-base text-muted"
         >
           This MIDI file contains no playable notes. Choose another MIDI file.
+        </div>
+
+        <div
+          v-else-if="selectedChannel === null"
+          id="channel-prompt"
+          class="rounded border border-dashed border-line px-6 py-8 text-center text-base text-muted"
+        >
+          Choose a channel or All channels to preview the remap.
         </div>
 
         <div
@@ -328,7 +343,7 @@
         </div>
 
         <p
-          v-if="hasPlayableNotes"
+          v-if="selectedChannel !== null"
           class="min-w-[10rem] flex-1 text-base text-muted"
         >
           {{ stats.remapped }} of {{ stats.total }} {{ stats.total === 1 ? 'pitch' : 'pitches' }} remapped
@@ -341,7 +356,7 @@
         <button
           type="button"
           class="btn-led ml-auto"
-          :disabled="!hasPlayableNotes || rows.length === 0"
+          :disabled="rows.length === 0"
           @click="download"
         >
           Download remapped .mid
@@ -372,7 +387,7 @@ const filename = ref('')
 const midi = shallowRef<null | MidiFile>(null)
 const loadError = ref('')
 const dragging = ref(false)
-const selectedChannel = ref(-1)
+const selectedChannel = ref<number | null>(null)
 
 const sourceLibrary = ref('gm')
 const targetLibrary = ref('mm-ggd')
@@ -401,11 +416,12 @@ const targetInstruments = computed(() => PRESETS[targetLibrary.value])
 
 // Identity mapping of every pitch used by the file (on the selected channel).
 const baseMapping = computed<Mapping>(() => {
-  if (!midi.value || !hasPlayableNotes.value) {
+  const channel = selectedChannel.value
+  if (!midi.value || !hasPlayableNotes.value || channel === null) {
     return {}
   }
 
-  return midi.value.generateMapping(selectedChannel.value)
+  return midi.value.generateMapping(channel)
 })
 
 // Shared preset resolution used for both preview feedback and export.
@@ -561,7 +577,9 @@ async function loadFile(file: File) {
     midi.value = parsed
     filename.value = file.name
     overridesByConfiguration.clear()
-    selectedChannel.value = -1
+    selectedChannel.value = parsed.noteCount > 0 && parsed.channels.length === 1
+      ? parsed.channels[0]
+      : null
   } catch (error) {
     loadError.value = `Couldn't read "${file.name}". Export it from your DAW again and retry.`
     console.error(error)
@@ -569,11 +587,12 @@ async function loadFile(file: File) {
 }
 
 function download() {
-  if (!midi.value || !hasPlayableNotes.value || rows.value.length === 0) {
+  const channel = selectedChannel.value
+  if (!midi.value || channel === null || rows.value.length === 0) {
     return
   }
 
-  const output = midi.value.remap(mapping.value, selectedChannel.value)
+  const output = midi.value.remap(mapping.value, channel)
 
   const blob = new Blob([output], {
     type: 'audio/midi',
