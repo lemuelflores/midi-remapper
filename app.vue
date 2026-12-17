@@ -174,6 +174,7 @@
           <template v-else>
             The preset applies as soon as a file is loaded. Fine-tune any note below.
           </template>
+          Manual edits are remembered separately for each channel selection and kit pair in this file.
         </p>
       </section>
 
@@ -363,8 +364,11 @@ const selectedChannel = ref(-1)
 const sourceLibrary = ref('gm')
 const targetLibrary = ref('mm-ggd')
 
-// Manual per-note choices, layered on top of the preset mapping.
-const overrides = ref<Record<number, number>>({})
+const overridesByConfiguration = reactive(new Map<string, Mapping>())
+const configurationKey = computed(() =>
+  JSON.stringify([selectedChannel.value, sourceLibrary.value, targetLibrary.value])
+)
+const overrides = computed(() => overridesByConfiguration.get(configurationKey.value) ?? {})
 
 const channels = computed(() => midi.value?.channels ?? [])
 
@@ -444,7 +448,7 @@ const rows = computed<Row[]>(() =>
   })
 )
 
-const overrideCount = computed(() => Object.keys(overrides.value).length)
+const overrideCount = computed(() => rows.value.filter(row => row.overridden).length)
 
 const stats = computed(() => {
   let remapped = 0
@@ -488,18 +492,19 @@ function setOverride(note: number, evt: Event) {
   const value = Number((evt.target as HTMLSelectElement).value)
 
   if (value === presetMapping.value[note]) {
-    delete overrides.value[note]
-  } else {
-    overrides.value[note] = value
+    resetOverride(note)
+    return
   }
+
+  overridesByConfiguration.set(configurationKey.value, { ...overrides.value, [note]: value })
 }
 
 function resetOverride(note: number) {
-  delete overrides.value[note]
+  delete overridesByConfiguration.get(configurationKey.value)?.[note]
 }
 
 function resetAllOverrides() {
-  overrides.value = {}
+  overridesByConfiguration.delete(configurationKey.value)
 }
 
 function swapLibraries() {
@@ -541,7 +546,7 @@ async function loadFile(file: File) {
 
     midi.value = parsed
     filename.value = file.name
-    overrides.value = {}
+    overridesByConfiguration.clear()
     selectedChannel.value = -1
   } catch (error) {
     loadError.value = `Couldn't read "${file.name}". Export it from your DAW again and retry.`
