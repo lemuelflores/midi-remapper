@@ -97,9 +97,9 @@
 
         <p
           v-if="loadError"
-          class="mt-3 text-base text-signal"
+          class="mt-3 break-words text-base text-signal"
         >
-          {{ loadError }}
+          {{ loadError }}{{ midi ? ` The previously loaded file, "${filename}", is still active.` : '' }}
         </p>
 
         <div
