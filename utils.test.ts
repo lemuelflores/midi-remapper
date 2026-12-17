@@ -258,6 +258,37 @@ test.each([
 })
 
 test.each([
+  {
+    name: 'two timed program changes',
+    payload: '00c119009126402081261004c122109127433081271000ff2f00',
+    pitchOffsets: [27, 31],
+  },
+  {
+    name: 'a note crossing a program change',
+    payload: '0091264010c12220812610009127433081271000ff2f00',
+    pitchOffsets: [24, 31],
+  },
+  {
+    name: 'same-tick bank select before a program change and an unselected channel sharing the pitch',
+    payload: '009126400092265010b1001200b1203400c1222081261000822620009127433081271000ff2f00',
+    pitchOffsets: [24, 43],
+  },
+  {
+    name: 'no incoming program changes',
+    payload: '00912640009226503081261000822620009127433081271000ff2f00',
+    pitchOffsets: [24, 32],
+  },
+])('preserves the event stream with $name', ({ payload, pitchOffsets }) => {
+  const original = singleTrack(payload)
+  const midi = midiFromHex(original)
+  const expected = Uint8Array.from(Buffer.from(original, 'hex'))
+  for (const offset of pitchOffsets) expected[offset] = 37
+
+  expect(Buffer.from(midi.remap({}, 1)).toString('hex')).toBe(original)
+  expect(midi.remap({ 38: 37 }, 1)).toEqual(expected)
+})
+
+test.each([
   { name: 'chunk', hex: singleTrack('009926402089260000ff2f00').slice(0, -2), error: 'Truncated MIDI chunk' },
   { name: 'payload', hex: singleTrack('00ff7f05ffff'), error: 'extends past the end' },
   { name: 'delta', hex: singleTrack('818181810000ff2f00'), error: 'exceeds four bytes' },
