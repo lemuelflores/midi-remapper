@@ -377,6 +377,46 @@ test.each([
   expect(() => midiFromHex(hex)).toThrow(error)
 })
 
+test.each([
+  { name: 'a complete note without End of Track', hex: singleTrack('0099264020892600'), error: 'Missing MIDI end-of-track event' },
+  { name: 'a zero-byte track', hex: singleTrack(''), error: 'Missing MIDI end-of-track event' },
+  { name: 'a nonempty End of Track payload', hex: singleTrack('00ff2f0100'), error: 'Invalid MIDI end-of-track event' },
+  { name: 'events after End of Track', hex: singleTrack('00ff2f0000992640'), error: 'Invalid MIDI end-of-track event' },
+  { name: 'a missing declared track', hex: singleTrack('00ff2f00').replace('0600000001', '0600010002'), error: 'track count does not match' },
+  { name: 'invalid header bytes', hex: '626164', error: 'Missing MIDI header' },
+  { name: 'a short header declaration', hex: singleTrack('00ff2f00').replace('00000006', '00000005'), error: 'Invalid MIDI header length' },
+  { name: 'a meta length longer than four bytes', hex: singleTrack('00ff7f818181810000ff2f00'), error: 'exceeds four bytes' },
+])('rejects $name before it can be exported', ({ hex, error }) => {
+  expect(() => midiFromHex(hex)).toThrow(error)
+})
+
+test('accepts a track with just End of Track and no notes', () => {
+  const original = singleTrack('00ff2f00')
+  const midi = midiFromHex(original)
+
+  expect(midi.noteCount).toBe(0)
+  expect(midi.generateMapping()).toEqual({})
+  expect(Buffer.from(midi.remap({})).toString('hex')).toBe(original)
+})
+
+test('preserves an intact unmatched attack and release through scoped repeat exports', () => {
+  const original = singleTrack('00992640208926000099284000892920009128400081280000ff2f00')
+  const expected = singleTrack('009926402089260000992b4000892c20009128400081280000ff2f00')
+  const midi = midiFromHex(original)
+
+  expect(midi.generateMapping(9)).toEqual({ 38: 38, 40: 40, 41: 41 })
+  expect(Buffer.from(midi.remap({})).toString('hex')).toBe(original)
+  expect(Buffer.from(midi.remap({ 40: 43, 41: 44 }, 9)).toString('hex')).toBe(expected)
+  expect(Buffer.from(midi.remap({ 40: 43, 41: 44 }, 9)).toString('hex')).toBe(expected)
+})
+
+test('remaps overlapping starts of the same pitch without pairing or reordering events', () => {
+  const original = singleTrack('0099264008992643088926001089260000ff2f00')
+  const expected = singleTrack('0099254008992543088925001089250000ff2f00')
+
+  expect(Buffer.from(midiFromHex(original).remap({ 38: 37 }, 9)).toString('hex')).toBe(expected)
+})
+
 test('rejects a destination outside the MIDI pitch range', () => {
   expect(() => midiFromHex(band).remap({ 38: 128 }, 9)).toThrow('Invalid MIDI pitch')
 })

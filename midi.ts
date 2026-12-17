@@ -64,8 +64,11 @@ function indexTrack(bytes: Uint8Array, start: number, end: number, pitches: Pitc
       const metaType = status === 0xff ? reader.dataByte() : undefined
       const length = reader.variableLength()
       reader.skip(length)
-      if (metaType === 0x2f && (length !== 0 || reader.offset !== end)) {
-        throw new Error('Invalid MIDI end-of-track event')
+      if (metaType === 0x2f) {
+        if (length !== 0 || reader.offset !== end) {
+          throw new Error('Invalid MIDI end-of-track event')
+        }
+        return noteCount
       }
       continue
     }
@@ -82,7 +85,7 @@ function indexTrack(bytes: Uint8Array, start: number, end: number, pitches: Pitc
     }
   }
 
-  return noteCount
+  throw new Error('Missing MIDI end-of-track event')
 }
 
 export class MidiFile {
