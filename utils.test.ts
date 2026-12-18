@@ -247,6 +247,63 @@ test('retains running status, opaque payloads and simultaneous events through pi
   expect(new MidiFile(output).remap({})).toEqual(output)
 })
 
+function formatOne(...tracks: string[]): string {
+  const count = tracks.length.toString(16).padStart(4, '0')
+  const chunks = tracks.map(payload => {
+    const length = (payload.length / 2).toString(16).padStart(8, '0')
+    return `4d54726b${length}${payload}`
+  })
+  return `4d546864000000060001${count}01e0${chunks.join('')}`
+}
+
+const metadataConductor = '00ff0303474d31' + '00ff580406032406' + '50ff06044f70656e' + '00ff2f00'
+const metadataBass = '00ff030442617373' + '00912650' + '10ff0603c38521' + '10812620' + '40ff2f00'
+
+function metadataMidi(drumPitch = '26'): string {
+  const drums = [
+    '00ff03054472c3bc6d', // Track name with non-ASCII bytes
+    '0cff0504636166e9', // Track-local lyric at tick 12
+    `0499${drumPitch}64`,
+    '10ff7f8100' + '992664892636ff80'.repeat(16), // 128-byte sequencer-specific payload
+    '00ff6005ff99264080', // Unknown meta type at the same tick
+    '08f0047d2627f7',
+    '00f708992664892626ff00', // F7 escape containing note-like bytes
+    `0889${drumPitch}37`,
+    '00ff2f00',
+  ].join('')
+  return formatOne(metadataConductor, drums, metadataBass)
+}
+
+test.each<{ name: string; mapping: Mapping }>([
+  { name: 'empty map', mapping: {} },
+  { name: 'explicit identity', mapping: { 38: 38 } },
+])('keeps multitrack metadata byte-identical with an $name', ({ mapping }) => {
+  const source = metadataMidi()
+
+  expect(Buffer.from(midiFromHex(source).remap(mapping, 9)).toString('hex')).toBe(source)
+})
+
+test('preserves track-local and opaque bytes while editing only the targeted drum notes', () => {
+  const midi = midiFromHex(metadataMidi())
+  const mapping = { 38: 37, 37: 36 }
+  const expected = metadataMidi('25')
+
+  const output = midi.remap(mapping, 9)
+
+  expect(Buffer.from(output).toString('hex')).toBe(expected)
+  expect(midi.remap(mapping, 9)).toEqual(output)
+  expect(new MidiFile(output).remap({})).toEqual(output)
+})
+
+test.each([
+  { name: 'unknown meta payload overrunning its track', track: '00ff6005992640', error: 'extends past the end' },
+  { name: 'F7 payload overrunning its track', track: '00f78100992640', error: 'extends past the end' },
+  { name: 'meta payload length longer than four bytes', track: '00ff7f8180808000ff2f00', error: 'exceeds four bytes' },
+  { name: 'unterminated SysEx payload length', track: '00f081', error: 'extends past the end' },
+])('rejects $name without reading into the next track', ({ track, error }) => {
+  expect(() => midiFromHex(formatOne(track, metadataBass))).toThrow(error)
+})
+
 test('discovers notes across program changes without including non-note data in the preview', () => {
   const midi = midiFromHex(singleTrack('0091264010c12220812610009127433081271000b5407f00ff2f00'))
 
@@ -323,15 +380,6 @@ test.each([
   expect(Buffer.from(midi.remap({}, 1)).toString('hex')).toBe(original)
   expect(midi.remap({ 38: 37 }, 1)).toEqual(expected)
 })
-
-function formatOne(...tracks: string[]) {
-  const count = tracks.length.toString(16).padStart(4, '0')
-  const chunks = tracks.map((payload) => {
-    const length = (payload.length / 2).toString(16).padStart(8, '0')
-    return `4d54726b${length}${payload}`
-  })
-  return `4d546864000000060001${count}01e0${chunks.join('')}`
-}
 
 const conductor = '00ff2f00'
 const drumsAndBass = '009926640091265000912a40108926200081260000812a0000ff2f00'
