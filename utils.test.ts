@@ -605,3 +605,152 @@ test.each([
 ])('rejects $name before export', ({ hex, error }) => {
   expect(() => midiFromHex(hex)).toThrow(new Error(error))
 })
+
+function buildTrackChunk(events: Array<{ delta: number; bytes: number[] }>): Uint8Array {
+  const body: number[] = []
+  for (const event of events) {
+    let delta = event.delta
+    const vlq = [delta & 0x7f]
+    delta >>= 7
+    while (delta > 0) {
+      vlq.push((delta & 0x7f) | 0x80)
+      delta >>= 7
+    }
+    for (let i = vlq.length - 1; i >= 0; i--) body.push(vlq[i])
+    body.push(...event.bytes)
+  }
+  body.push(0x00, 0xff, 0x2f, 0x00)
+  const chunk = new Uint8Array(8 + body.length)
+  chunk.set([0x4d, 0x54, 0x72, 0x6b], 0)
+  new DataView(chunk.buffer).setUint32(4, body.length)
+  chunk.set(body, 8)
+  return chunk
+}
+
+function buildMidiBytes(tracks: Uint8Array[], ppq = 480): Uint8Array {
+  const header = new Uint8Array(14)
+  header.set([0x4d, 0x54, 0x68, 0x64], 0)
+  const view = new DataView(header.buffer)
+  view.setUint32(4, 6)
+  view.setUint16(8, tracks.length > 1 ? 1 : 0)
+  view.setUint16(10, tracks.length)
+  view.setUint16(12, ppq)
+  const output = new Uint8Array(header.length + tracks.reduce((sum, track) => sum + track.length, 0))
+  output.set(header, 0)
+  let offset = header.length
+  for (const track of tracks) {
+    output.set(track, offset)
+    offset += track.length
+  }
+  return output
+}
+
+test('preserves and remaps a large multi-channel arrangement across repeated exports', () => {
+  const drumEvents: Array<{ delta: number; bytes: number[] }> = []
+  const bassEvents: Array<{ delta: number; bytes: number[] }> = []
+  const drumExpectedEvents: Array<{ delta: number; bytes: number[] }> = []
+
+  for (let i = 0; i < 7000; i++) {
+    const pitch = i % 20 === 0 ? 38 : 35 + (i % 20)
+    const mapped = pitch === 38 ? 37 : pitch
+    const delta = i === 0 ? 0 : 10
+    drumEvents.push({ delta, bytes: [0x99, pitch, 100] }, { delta: 30, bytes: [0x89, pitch, 32] })
+    drumExpectedEvents.push({ delta, bytes: [0x99, mapped, 100] }, { delta: 30, bytes: [0x89, mapped, 32] })
+  }
+  for (let i = 0; i < 3000; i++) {
+    const pitch = i % 16 === 0 ? 38 : 36 + (i % 16)
+    const delta = i === 0 ? 0 : 20
+    bassEvents.push({ delta, bytes: [0x91, pitch, 90] }, { delta: 40, bytes: [0x81, pitch, 0] })
+  }
+
+  const input = buildMidiBytes([buildTrackChunk(drumEvents), buildTrackChunk(bassEvents)])
+  const expected = buildMidiBytes([buildTrackChunk(drumExpectedEvents), buildTrackChunk(bassEvents)])
+  const midi = new MidiFile(input)
+
+  expect(midi.noteCount).toBe(10000)
+  expect(midi.noteTrackCount).toBe(2)
+  expect(midi.channels).toEqual([1, 9])
+  expect(Buffer.from(midi.remap({})).equals(Buffer.from(input))).toBe(true)
+
+  const first = midi.remap({ 38: 37 }, 9)
+  const second = midi.remap({ 38: 37 }, 9)
+
+  expect(Buffer.from(first).equals(Buffer.from(expected))).toBe(true)
+  expect(Buffer.from(second).equals(Buffer.from(first))).toBe(true)
+  expect(serializedPitches(first)).toHaveLength(20000)
+})
+
+test('preserves and remaps dense overlapping notes without losing events or channel isolation', () => {
+  const drumEvents: Array<{ delta: number; bytes: number[] }> = []
+  const drumExpectedEvents: Array<{ delta: number; bytes: number[] }> = []
+  const bassEvents: Array<{ delta: number; bytes: number[] }> = []
+
+  for (let i = 0; i < 5000; i++) {
+    const pitch = i % 16 === 0 ? 38 : 35 + (i % 16)
+    const mapped = pitch === 38 ? 37 : pitch
+    const delta = i === 0 ? 0 : 1
+    drumEvents.push({ delta, bytes: [0x99, pitch, 100] })
+    drumExpectedEvents.push({ delta, bytes: [0x99, mapped, 100] })
+  }
+  for (let i = 0; i < 5000; i++) {
+    const pitch = i % 16 === 0 ? 38 : 35 + (i % 16)
+    const mapped = pitch === 38 ? 37 : pitch
+    drumEvents.push({ delta: 1, bytes: [0x89, pitch, 40] })
+    drumExpectedEvents.push({ delta: 1, bytes: [0x89, mapped, 40] })
+  }
+  for (let i = 0; i < 5000; i++) {
+    const pitch = i % 16 === 0 ? 38 : 36 + (i % 16)
+    bassEvents.push({ delta: i === 0 ? 0 : 1, bytes: [0x91, pitch, 80] })
+  }
+  for (let i = 0; i < 5000; i++) {
+    const pitch = i % 16 === 0 ? 38 : 36 + (i % 16)
+    bassEvents.push({ delta: 1, bytes: [0x81, pitch, 0] })
+  }
+
+  const input = buildMidiBytes([buildTrackChunk(drumEvents), buildTrackChunk(bassEvents)])
+  const expected = buildMidiBytes([buildTrackChunk(drumExpectedEvents), buildTrackChunk(bassEvents)])
+  const midi = new MidiFile(input)
+
+  expect(midi.noteCount).toBe(10000)
+  expect(Buffer.from(midi.remap({})).equals(Buffer.from(input))).toBe(true)
+
+  const remapped = midi.remap({ 38: 37 }, 9)
+  expect(Buffer.from(remapped).equals(Buffer.from(expected))).toBe(true)
+  expect(Buffer.from(midi.remap({ 38: 37 }, 9)).equals(Buffer.from(remapped))).toBe(true)
+
+  const reimported = new MidiFile(remapped)
+  expect(reimported.noteCount).toBe(10000)
+  expect(reimported.generateMapping(9)[38]).toBeUndefined()
+  expect(reimported.generateMapping(9)[37]).toBe(37)
+  expect(reimported.generateMapping(1)[38]).toBe(38)
+})
+
+test('handles all 128 distinct pitches across channels and independent file replacement', () => {
+  const mapping: Mapping = { 0: 127, 127: 0, 38: 39, 39: 40, 40: 38 }
+  const drumEvents: Array<{ delta: number; bytes: number[] }> = []
+  const drumExpectedEvents: Array<{ delta: number; bytes: number[] }> = []
+  const bassEvents: Array<{ delta: number; bytes: number[] }> = []
+
+  for (let repeat = 0; repeat < 8; repeat++) {
+    for (let pitch = 0; pitch < 128; pitch++) {
+      const mapped = mapping[pitch] ?? pitch
+      const delta = repeat === 0 && pitch === 0 ? 0 : 4
+      drumEvents.push({ delta, bytes: [0x99, pitch, 100] }, { delta: 4, bytes: [0x89, pitch, 0] })
+      drumExpectedEvents.push({ delta, bytes: [0x99, mapped, 100] }, { delta: 4, bytes: [0x89, mapped, 0] })
+      bassEvents.push({ delta, bytes: [0x91, pitch, 80] }, { delta: 4, bytes: [0x81, pitch, 0] })
+    }
+  }
+
+  const allPitches = buildMidiBytes([buildTrackChunk(drumEvents), buildTrackChunk(bassEvents)])
+  const expectedAll = buildMidiBytes([buildTrackChunk(drumExpectedEvents), buildTrackChunk(bassEvents)])
+  const firstFile = new MidiFile(allPitches)
+
+  expect(Object.keys(firstFile.generateMapping(9))).toHaveLength(128)
+  expect(Buffer.from(firstFile.remap(mapping, 9)).equals(Buffer.from(expectedAll))).toBe(true)
+
+  // Sequential replacement with a different file remains completely independent.
+  const replacement = midiFromHex(band)
+  expect(replacement.noteCount).toBe(3)
+  expect(replacement.channels).toEqual([1, 9])
+  expect(Buffer.from(replacement.remap({})).toString('hex')).toBe(band)
+})

@@ -254,6 +254,16 @@
           <li
             v-for="row in rows"
             :key="row.note"
+            v-memo="[
+              row.target,
+              row.overridden,
+              row.unknown,
+              row.unmatched,
+              row.sourceInstrument,
+              presetMapping[row.note],
+              sourceLibrary,
+              targetLibrary,
+            ]"
             class="grid gap-2.5 px-4 py-3.5 sm:grid-cols-[1fr,1.5rem,1.4fr] sm:items-start sm:gap-4"
           >
             <div class="flex min-w-0 items-center gap-3 sm:pt-2">
@@ -282,11 +292,11 @@
                   @change="setOverride(row.note, $event)"
                 >
                   <option
-                    v-for="number in 128"
-                    :key="number - 1"
-                    :value="number - 1"
+                    v-for="option in targetOptions"
+                    :key="option.value"
+                    :value="option.value"
                   >
-                    {{ midiToNote(number - 1) }} ({{ number - 1 }}){{ targetInstrumentLabel(number - 1) }}
+                    {{ option.label }}
                   </option>
                 </select>
 
@@ -526,6 +536,13 @@ function targetInstrumentLabel(note: number): string {
   const instrument = targetInstruments.value[note]
   return instrument ? ` — ${getName(instrument)}` : ''
 }
+
+const targetOptions = computed(() =>
+  Array.from({ length: 128 }, (_, note) => ({
+    value: note,
+    label: `${midiToNote(note)} (${note})${targetInstrumentLabel(note)}`,
+  }))
+)
 
 function setOverride(note: number, evt: Event) {
   const value = Number((evt.target as HTMLSelectElement).value)
